@@ -1,0 +1,17 @@
+# Binaries
+/bin/
+/order-service
+/api
+*.exe
+*.test
+
+# Test and coverage artifacts
+coverage.out
+coverage.html
+
+# Environment and IDE files
+.env
+.idea/
+.vscode/
+
+.DS_Store
