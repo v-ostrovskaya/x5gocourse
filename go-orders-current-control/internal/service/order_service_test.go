@@ -43,12 +43,15 @@ func (r *fakeRepository) List(_ context.Context) ([]order.Order, error) {
 	return r.orders, r.err
 }
 
-func (r *fakeRepository) Update(_ context.Context, value order.Order) (order.Order, error) {
+func (r *fakeRepository) Update(_ context.Context, value order.Order, expected order.Status) (order.Order, error) {
 	if r.updateErr != nil {
 		return order.Order{}, r.updateErr
 	}
 	for i, current := range r.orders {
 		if current.ID == value.ID {
+			if current.Status != expected {
+				return order.Order{}, order.ErrInvalidStatusTransition
+			}
 			r.orders[i] = value
 			return value, nil
 		}
@@ -70,6 +73,7 @@ func TestCreate(t *testing.T) {
 		{"empty", nil, 0, order.ErrInvalidOrder},
 		{"empty name", []order.Item{{Name: "", Quantity: 1, Price: 10}}, 0, order.ErrInvalidOrder},
 		{"blank name", []order.Item{{Name: "  ", Quantity: 1, Price: 10}}, 0, order.ErrInvalidOrder},
+		{"NUL in name", []order.Item{{Name: "bad\x00name", Quantity: 1, Price: 10}}, 0, order.ErrInvalidOrder},
 		{"zero quantity", []order.Item{{Name: "A", Quantity: 0, Price: 10}}, 0, order.ErrInvalidOrder},
 		{"negative quantity", []order.Item{{Name: "A", Quantity: -1, Price: 10}}, 0, order.ErrInvalidOrder},
 		{"zero price", []order.Item{{Name: "A", Quantity: 1, Price: 0}}, 0, order.ErrInvalidOrder},

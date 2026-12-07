@@ -23,6 +23,8 @@ func TestRouter(t *testing.T) {
 		{"GET", "/health", "", 200, ""},
 		{"GET", "/api/v1/orders", "", 200, ""},
 		{"POST", "/api/v1/orders", `{"items":[]}`, 400, "INVALID_ORDER"},
+		{"POST", "/api/v1/orders", `{"items":[{"name":"bad\u0000name","quantity":1,"price":1}]}`, 400, "INVALID_ORDER"},
+		{"GET", "/unknown", "", 404, "NOT_FOUND"},
 		{"POST", "/api/v1/orders", `{"items":[{"name":"Keyboard","quantity":2,"price":500000}]}`, 201, ""},
 		{"GET", "/api/v1/orders/1", "", 200, ""},
 		{"GET", "/api/v1/orders/999", "", 404, "ORDER_NOT_FOUND"},

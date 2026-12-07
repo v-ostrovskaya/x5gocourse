@@ -3,7 +3,7 @@
   "info": {
     "title": "Orders API",
     "version": "1.0",
-    "description": "In-memory order management service."
+    "description": "Order management service with PostgreSQL persistence. All monetary values are integer minor units."
   },
   "basePath": "/",
   "paths": {
@@ -26,7 +26,8 @@
               "$ref": "#/definitions/handler.errorResponse"
             }
           }
-        }
+        },
+        "description": "Process liveness check."
       }
     },
     "/api/v1/orders": {
@@ -97,7 +98,8 @@
               "$ref": "#/definitions/order.CreateOrderInput"
             }
           }
-        ]
+        ],
+        "description": "Creates an order with initial status new and saves its items and first history entry atomically. Requires a single JSON object, no unknown fields, at most 1 MiB."
       }
     },
     "/api/v1/orders/{id}": {
@@ -211,7 +213,8 @@
               "$ref": "#/definitions/order.UpdateStatusInput"
             }
           }
-        ]
+        ],
+        "description": "Allowed transitions: new to processing or cancelled; processing to completed or cancelled. Terminal and repeated transitions return 409. Concurrent conflicting updates also return 409."
       }
     },
     "/api/v1/orders/{id}/history": {
@@ -259,7 +262,8 @@
             "format": "int64",
             "minimum": 1
           }
-        ]
+        ],
+        "description": "Initial and subsequent successful statuses in chronological order."
       }
     }
   },
@@ -270,12 +274,14 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "example": "Keyboard"
+          "example": "Keyboard",
+          "description": "Must contain a non-whitespace character and must not contain U+0000."
         },
         "quantity": {
           "type": "integer",
           "minimum": 1,
-          "example": 1
+          "example": 1,
+          "format": "int64"
         },
         "price": {
           "type": "integer",
@@ -288,7 +294,8 @@
         "name",
         "quantity",
         "price"
-      ]
+      ],
+      "additionalProperties": false
     },
     "order.Order": {
       "type": "object",
@@ -306,7 +313,8 @@
         },
         "total_price": {
           "type": "integer",
-          "format": "int64"
+          "format": "int64",
+          "description": "Sum of quantity times price in minor currency units, bounded by int64."
         },
         "status": {
           "type": "string",
@@ -321,7 +329,14 @@
           "type": "string",
           "format": "date-time"
         }
-      }
+      },
+      "required": [
+        "id",
+        "items",
+        "total_price",
+        "status",
+        "created_at"
+      ]
     },
     "order.StatusChange": {
       "type": "object",
@@ -339,7 +354,11 @@
           "type": "string",
           "format": "date-time"
         }
-      }
+      },
+      "required": [
+        "status",
+        "changed_at"
+      ]
     },
     "order.CreateOrderInput": {
       "type": "object",
@@ -354,7 +373,8 @@
       },
       "required": [
         "items"
-      ]
+      ],
+      "additionalProperties": false
     },
     "order.UpdateStatusInput": {
       "type": "object",
@@ -372,7 +392,8 @@
       },
       "required": [
         "status"
-      ]
+      ],
+      "additionalProperties": false
     },
     "handler.errorResponse": {
       "type": "object",
@@ -383,7 +404,11 @@
         "code": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "error",
+        "code"
+      ]
     },
     "handler.healthResponse": {
       "type": "object",
@@ -392,7 +417,10 @@
           "type": "string",
           "example": "ok"
         }
-      }
+      },
+      "required": [
+        "status"
+      ]
     }
   }
 }

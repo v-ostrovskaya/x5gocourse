@@ -36,7 +36,7 @@ func TestRepository(t *testing.T) {
 		t.Fatalf("stored: %v, %v", stored, err)
 	}
 	stored.Status = order.StatusProcessing
-	updated, err := repo.Update(ctx, stored)
+	updated, err := repo.Update(ctx, stored, order.StatusNew)
 	if err != nil || updated.Status != order.StatusProcessing {
 		t.Fatalf("update: %v, %v", updated, err)
 	}
@@ -48,7 +48,7 @@ func TestRepository(t *testing.T) {
 	if _, err := repo.GetByID(ctx, 999); !errors.Is(err, order.ErrOrderNotFound) {
 		t.Fatalf("missing order: %v", err)
 	}
-	if _, err := repo.Update(ctx, order.Order{ID: 999}); !errors.Is(err, order.ErrOrderNotFound) {
+	if _, err := repo.Update(ctx, order.Order{ID: 999}, order.StatusNew); !errors.Is(err, order.ErrOrderNotFound) {
 		t.Fatalf("missing update: %v", err)
 	}
 }

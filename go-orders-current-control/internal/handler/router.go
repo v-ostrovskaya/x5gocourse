@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"example.com/order-service/docs"
 	"example.com/order-service/internal/order"
@@ -30,6 +32,13 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	router := chi.NewRouter()
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
+	router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	})
 	router.Get("/health", h.health)
 	router.Post("/api/v1/orders", h.create)
 	router.Get("/api/v1/orders", h.list)
@@ -44,12 +53,18 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 		writeJSON(w, http.StatusNotFound, errorResponse{"route not found", "NOT_FOUND"})
 	})
 	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.EscapedPath()
+		// chi detects the 405; only normalize the error body and Allow header.
+		path := r.URL.RawPath
+		if path == "" {
+			path = r.URL.Path
+		}
+		var allowed []string
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch} {
 			if router.Match(chi.NewRouteContext(), method, path) {
-				w.Header().Add("Allow", method)
+				allowed = append(allowed, method)
 			}
 		}
+		w.Header().Set("Allow", strings.Join(allowed, ", "))
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{"method not allowed", "METHOD_NOT_ALLOWED"})
 	})
 	return router
