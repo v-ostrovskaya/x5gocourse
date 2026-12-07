@@ -27,14 +27,14 @@ type Handler struct {
 	logger  *slog.Logger
 }
 
-func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
+func NewRouter(service OrderService, logger *slog.Logger, requestTimeout time.Duration) http.Handler {
 	h := &Handler{service: service, logger: logger}
 	router := chi.NewRouter()
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

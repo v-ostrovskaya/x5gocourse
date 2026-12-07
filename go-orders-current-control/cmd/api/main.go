@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,12 +31,12 @@ func main() {
 func run(logger *slog.Logger) error {
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	dsn := os.Getenv("DB_DSN")
-	if dsn == "" {
-		return errors.New("DB_DSN is required")
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
 	}
-	startupCtx, cancel := context.WithTimeout(signalCtx, 5*time.Second)
-	db, err := postgres.Open(startupCtx, dsn)
+	startupCtx, cancel := context.WithTimeout(signalCtx, cfg.startupTimeout)
+	db, err := postgres.Open(startupCtx, cfg.dsn, cfg.maxOpen, cfg.maxIdle)
 	cancel()
 	if err != nil {
 		return err
@@ -45,11 +44,11 @@ func run(logger *slog.Logger) error {
 	defer db.Close()
 	repo := postgres.NewOrderRepository(db)
 	server := &http.Server{
-		Addr:              envOrDefault("HTTP_ADDR", ":8080"),
-		Handler:           handler.NewRouter(service.NewOrderService(repo), logger),
+		Addr:              cfg.addr,
+		Handler:           handler.NewRouter(service.NewOrderService(repo), logger, cfg.requestTimeout),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      cfg.requestTimeout + 5*time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	listener, err := net.Listen("tcp", server.Addr)
@@ -57,12 +56,5 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	logger.Info("starting HTTP server", "address", listener.Addr().String())
-	return serve(signalCtx, stop, server, listener, logger)
-}
-
-func envOrDefault(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
+	return serve(signalCtx, stop, server, listener, logger, cfg.shutdownTimeout)
 }

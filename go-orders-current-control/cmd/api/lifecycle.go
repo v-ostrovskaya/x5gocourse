@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func serve(signalCtx context.Context, stop func(), server *http.Server, listener net.Listener, logger *slog.Logger) error {
+func serve(signalCtx context.Context, stop func(), server *http.Server, listener net.Listener, logger *slog.Logger, shutdownTimeout time.Duration) error {
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- server.Serve(listener) }()
 	select {
@@ -23,7 +23,7 @@ func serve(signalCtx context.Context, stop func(), server *http.Server, listener
 		stop()
 		logger.Info("graceful shutdown started")
 		// Independent context: the signal context is already cancelled.
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			_ = server.Close()

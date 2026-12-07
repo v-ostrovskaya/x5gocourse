@@ -36,7 +36,9 @@ func TestGracefulShutdownWaitsForActiveRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, cancel, server, listener, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() {
+		done <- serve(ctx, cancel, server, listener, slog.New(slog.NewTextHandler(io.Discard, nil)), 15*time.Second)
+	}()
 	client := &http.Client{Timeout: 5 * time.Second}
 	response := make(chan struct {
 		body string

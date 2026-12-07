@@ -19,6 +19,7 @@ import (
 	"example.com/order-service/internal/repository/postgres"
 	"example.com/order-service/internal/service"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -34,7 +35,7 @@ func testDB(t *testing.T) (*sql.DB, string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	admin, err := postgres.Open(ctx, dsn)
+	admin, err := postgres.Open(ctx, dsn, 20, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestPostgresRollback(t *testing.T) {
 
 func TestPostgresHTTPContract(t *testing.T) {
 	db, _ := testDB(t)
-	router := handler.NewRouter(service.NewOrderService(postgres.NewOrderRepository(db)), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	router := handler.NewRouter(service.NewOrderService(postgres.NewOrderRepository(db)), slog.New(slog.NewJSONHandler(io.Discard, nil)), 10*time.Second)
 	request := func(method, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -220,4 +221,79 @@ func TestPostgresHTTPContract(t *testing.T) {
 		t.Fatalf("history: %s %v", w.Body.String(), err)
 	}
 	request("GET", "/api/v1/orders", "", 200)
+}
+
+func TestPostgresBlockedQueryDeadline(t *testing.T) {
+	db, _ := testDB(t)
+	db.SetMaxOpenConns(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	repo := postgres.NewOrderRepository(db)
+	lock, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(ctx, "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	queryCtx, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer stop()
+	if _, err := repo.List(queryCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked query: expected deadline exceeded, got %v", err)
+	}
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if values, err := repo.List(ctx); err != nil || len(values) != 0 {
+		t.Fatalf("pool after cancellation: %v %v", values, err)
+	}
+}
+
+func TestPostgresSchemaConstraints(t *testing.T) {
+	db, _ := testDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var id int64
+	if err := db.QueryRowContext(ctx, "INSERT INTO orders(total_price,status,created_at) VALUES (10,'new',now()) RETURNING id").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, query, code string
+		args              []any
+	}{
+		{"invalid total", "INSERT INTO orders(total_price,status,created_at) VALUES (0,'new',now())", "23514", nil},
+		{"invalid status", "INSERT INTO orders(total_price,status,created_at) VALUES (10,'unknown',now())", "23514", nil},
+		{"missing timestamp", "INSERT INTO orders(total_price,status,created_at) VALUES (10,'new',NULL)", "23502", nil},
+		{"duplicate id", "INSERT INTO orders(id,total_price,status,created_at) VALUES ($1,10,'new',now())", "23505", []any{id}},
+		{"orphan item", "INSERT INTO order_items(order_id,name,quantity,price) VALUES (-1,'A',1,10)", "23503", nil},
+		{"zero quantity", "INSERT INTO order_items(order_id,name,quantity,price) VALUES ($1,'A',0,10)", "23514", []any{id}},
+		{"negative price", "INSERT INTO order_items(order_id,name,quantity,price) VALUES ($1,'A',1,-1)", "23514", []any{id}},
+		{"blank name", "INSERT INTO order_items(order_id,name,quantity,price) VALUES ($1,' ',1,10)", "23514", []any{id}},
+		{"orphan history", "INSERT INTO order_status_history(order_id,status,changed_at) VALUES (-1,'new',now())", "23503", nil},
+		{"invalid history status", "INSERT INTO order_status_history(order_id,status,changed_at) VALUES ($1,'unknown',now())", "23514", []any{id}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.ExecContext(ctx, tc.query, tc.args...)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != tc.code {
+				t.Fatalf("want SQLSTATE %s, got %v", tc.code, err)
+			}
+		})
+	}
+}
+
+func TestPostgresClosedPoolHTTPError(t *testing.T) {
+	db, _ := testDB(t)
+	router := handler.NewRouter(service.NewOrderService(postgres.NewOrderRepository(db)), slog.New(slog.NewJSONHandler(io.Discard, nil)), 10*time.Second)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/orders", nil))
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 500 || body["code"] != "INTERNAL_ERROR" || body["error"] != "internal server error" {
+		t.Fatalf("database failure response: %d %s", w.Code, w.Body.String())
+	}
 }

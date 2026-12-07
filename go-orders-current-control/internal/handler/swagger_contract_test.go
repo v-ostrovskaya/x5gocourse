@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/repository/memory"
@@ -27,7 +28,7 @@ type schema struct {
 }
 
 func TestSwaggerMatchesActualRouterAndResponses(t *testing.T) {
-	r := handler.NewRouter(service.NewOrderService(memory.NewOrderRepository()), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	r := handler.NewRouter(service.NewOrderService(memory.NewOrderRepository()), slog.New(slog.NewJSONHandler(io.Discard, nil)), 10*time.Second)
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

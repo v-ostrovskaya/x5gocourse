@@ -1,45 +1,60 @@
 # Сервис заказов
 
-REST API на Go для создания заказов, получения списка и отдельных заказов, изменения статусов и просмотра истории. Данные хранятся в PostgreSQL и сохраняются при перезапуске приложения.
+[![Go checks](https://github.com/v-ostrovskaya/x5gocourse/actions/workflows/ci.yml/badge.svg?branch=orders-current-control)](https://github.com/v-ostrovskaya/x5gocourse/actions/workflows/ci.yml?query=branch%3Aorders-current-control)
+
+Итоговый проект курса «Разработка на Go» от X5 Tech. REST API для создания заказов, получения списка и отдельных заказов, изменения статусов и просмотра истории. Данные хранятся в PostgreSQL и сохраняются после перезапуска приложения.
 
 ## Запуск
 
-### Docker Compose (рекомендуемый вариант)
+Все команды выполняются из каталога `go-orders-current-control`.
 
-Нужен Docker Desktop с Docker Compose v2. Из каталога проекта:
+### Docker Compose
+
+Требуется Docker с поддержкой `docker compose`.
 
 ```bash
-# Windows CMD: copy .env.example .env
 cp .env.example .env
+```
+
+В Windows CMD вместо этой команды используется `copy .env.example .env`.
+
+```bash
 docker compose up --build -d
 docker compose ps -a
 docker compose logs migrate api
 ```
 
-Compose запускает PostgreSQL, ждёт готовности БД, применяет миграции goose и запускает API. Контейнер `migrate` должен завершиться с кодом 0. Сервис доступен по адресу http://localhost:8080. Остановка: `docker compose down` (данные сохраняются в именованном томе). `docker compose down -v` удаляет локальные данные; не используйте для обычного перезапуска.
+Compose запускает PostgreSQL 16, ожидает готовности базы, применяет миграции goose и запускает API. Контейнер `migrate` должен завершиться с кодом 0. Сервер доступен на порту 8080.
 
-### Запуск Go на компьютере
+Для остановки используется `docker compose down`. Данные сохраняются в томе `pgdata`. Команда `docker compose down -v` удаляет локальные данные.
 
-Нужен Go 1.26 или новее (приложение требует минимум Go 1.25, goose 3.30.2 требует Go 1.26) и PostgreSQL. Для первого запуска зависимости необходимо загрузить командой `go mod tidy`.
+### Запуск без контейнера API
+
+Требуется Go 1.26 или новее и доступный PostgreSQL. Сам модуль приложения требует Go 1.25, инструмент миграций goose 3.30.2 требует Go 1.26.
 
 ```bash
-docker compose up -d postgres
-go mod tidy
+go mod download
 go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
 export DB_DSN='postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable'
 goose -dir migrations postgres "$DB_DSN" up
 go run ./cmd/api
 ```
 
-В Windows CMD вместо `export` используйте `set "DB_DSN=postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable"`, вместо `$DB_DSN` в аргументе goose — `%DB_DSN%`. При необходимости добавьте `%USERPROFILE%\go\bin` в PATH. Go-приложение читает переменные окружения, но не загружает `.env` автоматически. Compose читает `.env` самостоятельно. Используйте локальные демонстрационные учётные данные только для разработки. Если меняете порты или пароль, согласуйте DSN и параметры Compose; специальные символы в DSN должны быть URL-кодированы.
+В Windows CMD последние три команды выглядят так:
 
-- [Проверка доступности](http://localhost:8080/health) (liveness)
-- [Swagger UI](http://localhost:8080/swagger/index.html)
-- [Спецификация API](http://localhost:8080/swagger/doc.json)
+```cmd
+set "DB_DSN=postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable"
+goose -dir migrations postgres "%DB_DSN%" up
+go run ./cmd/api
+```
+
+Если `goose` не найден, добавьте каталог `go/bin` пользователя в PATH. База и пользователь должны существовать до применения миграций. При наличии Docker можно запустить только базу командой `docker compose up -d postgres`. Пример DSN предназначен для локальной разработки.
+
+[Health](http://localhost:8080/health) · [Swagger UI](http://localhost:8080/swagger/index.html) · [Swagger JSON](http://localhost:8080/swagger/doc.json)
 
 ## API
 
-| Метод | Путь | Назначение | Код успеха |
+| Метод | Маршрут | Назначение | HTTP |
 |---|---|---|---|
 | GET | `/health` | Проверка доступности | 200 |
 | POST | `/api/v1/orders` | Создание заказа | 201 |
@@ -48,7 +63,7 @@ go run ./cmd/api
 | PATCH | `/api/v1/orders/{id}/status` | Изменение статуса | 200 |
 | GET | `/api/v1/orders/{id}/history` | История статусов | 200 |
 
-Пример работы с API (Bash, в том числе Git Bash):
+Пример запросов для Bash или Git Bash:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/orders \
@@ -61,108 +76,200 @@ curl -X PATCH http://localhost:8080/api/v1/orders/1/status \
 curl http://localhost:8080/api/v1/orders/1/history
 ```
 
-В примере используется ID первого заказа в пустом хранилище. При создании заказа итоговая стоимость составит 1000000 минимальных денежных единиц.
+Вместо `1` используйте идентификатор из ответа на создание заказа. Итоговая стоимость в примере составляет 1000000 минимальных денежных единиц. Запросы также можно выполнять через Swagger UI.
 
-## Правила работы
+### Бизнес логика
 
-Заказ должен содержать хотя бы одну позицию. Название товара не может быть пустым, состоять только из пробелов или содержать нулевой символ U+0000 (не поддерживается PostgreSQL). Количество и цена должны быть положительными. Цена задаётся целым числом в минимальных денежных единицах. Итоговая стоимость рассчитывается как сумма `price * quantity` по всем позициям. При переполнении `int64` заказ отклоняется.
+Заказ содержит хотя бы одну позицию. Название товара не может быть пустым, состоять только из пробелов или содержать U+0000. Количество и цена положительны. Цена хранится целым числом в минимальных денежных единицах. Итоговая стоимость равна сумме `price * quantity`. Переполнение `int64` проверяется до сохранения заказа.
 
-Начальный статус заказа: `new`. Допустимые переходы:
+Начальный статус `new`. Допустимы переходы из `new` в `processing` или `cancelled`, из `processing` в `completed` или `cancelled`. Повторный переход в текущий статус запрещён. Статусы `completed` и `cancelled` конечные. История содержит начальный статус и все успешные изменения с временем в UTC.
 
-- `new` → `processing` или `cancelled`
-- `processing` → `completed` или `cancelled`
+```mermaid
+stateDiagram-v2
+    [*] --> new
+    new --> processing
+    new --> cancelled
+    processing --> completed
+    processing --> cancelled
+    completed --> [*]
+    cancelled --> [*]
+```
 
-Статусы `completed` и `cancelled` являются конечными. Повторный переход в текущий статус запрещён. История содержит начальный статус и все успешные изменения с временем в UTC.
-
-## Ошибки
-
-Ответы об ошибках возвращаются в JSON:
+### Ошибки
 
 ```json
 {"error":"status transition is not allowed","code":"INVALID_STATUS_TRANSITION"}
 ```
 
-| HTTP-код | Причина |
+| HTTP | Причина |
 |---|---|
 | 400 | Некорректный JSON, ID, заказ или статус |
 | 404 | Заказ или маршрут не найден |
 | 405 | Метод не поддерживается |
 | 409 | Недопустимый переход статуса |
-| 413 | Размер тела запроса превышает 1 МиБ |
+| 413 | Размер тела запроса больше 1 МиБ |
 | 500 | Внутренняя ошибка |
 
-Для запросов с телом ожидается один JSON-объект без неизвестных полей. Внутренние детали ошибок не передаются клиенту.
+Принимается один JSON объект без неизвестных полей. Внутренние ошибки БД не раскрываются клиенту.
 
-## Структура проекта
+## Архитектура
+
+```mermaid
+flowchart LR
+    C[HTTP client] --> H[chi / handler]
+    H --> S[service]
+    S --> R[repository interface]
+    R --> P[PostgreSQL repository]
+    P --> DB[(PostgreSQL)]
+    R -. unit/API tests .-> M[in-memory repository]
+```
 
 | Каталог | Назначение |
 |---|---|
-| `cmd/api` | Запуск сервера и настройка зависимостей |
+| `cmd/api` | Запуск, конфигурация и остановка сервера |
+| `internal/handler` | HTTP обработчики и middleware |
 | `internal/order` | Модели, ошибки и интерфейс репозитория |
-| `internal/service` | Бизнес-логика и модульные тесты |
-| `internal/repository/postgres` | SQL-репозиторий и интеграционные тесты |
-| `internal/repository/memory` | In-memory репозиторий для локальных unit/API-тестов |
-| `migrations` | Версионируемая схема PostgreSQL |
-| `.github/workflows` | Автоматические проверки |
-| `internal/handler` | HTTP-обработчики и middleware |
-| `docs` | Swagger и Swagger UI |
+| `internal/service` | Бизнес логика и модульные тесты |
+| `internal/repository/postgres` | Работа с PostgreSQL и интеграционные тесты |
+| `internal/repository/memory` | Хранилище для тестов |
+| `migrations` | Миграции схемы БД |
+| `docs` | Swagger и его тесты |
 
-Запрос обрабатывается слоями handler, service и repository. Зависимости передаются через конструкторы.
+Зависимости передаются через конструкторы. Интерфейс репозитория позволяет тестировать бизнес логику независимо от PostgreSQL. Рабочая конфигурация использует `database/sql` и драйвер pgx.
 
-Сервис использует `database/sql` и драйвер pgx, пул до 20 открытых и 10 простаивающих соединений. При старте выполняется PingContext с таймаутом. Контекст HTTP-запроса передаётся до SQL-операций; запрос ограничен 10 секундами.
+## База данных
 
-## Схема БД и транзакции
+```mermaid
+erDiagram
+    orders ||--o{ order_items : contains
+    orders ||--o{ order_status_history : records
+    orders {
+        bigint id PK
+        bigint total_price
+        text status
+        timestamptz created_at
+    }
+    order_items {
+        bigint id PK
+        bigint order_id FK
+        text name
+        bigint quantity
+        bigint price
+    }
+    order_status_history {
+        bigint id PK
+        bigint order_id FK
+        text status
+        timestamptz changed_at
+    }
+```
 
-- `orders`: идентификатор, итоговая стоимость, статус, время создания.
-- `order_items`: позиции заказа, внешний ключ на `orders`, количество и цена.
-- `order_status_history`: история, внешний ключ на `orders`, статус и время изменения.
+Схема содержит первичные и внешние ключи, ограничения `NOT NULL` и `CHECK`, индексы по `order_id` и `id` для позиций и истории. Непустой состав заказа и начальная история обеспечиваются сервисным слоем и транзакцией создания.
 
-Первичные и внешние ключи, NOT NULL, CHECK и индексы описаны в миграции. `goose up` применяет схему, `goose down` откатывает последнюю версию (удаляет таблицы и данные в этой миграции). Не откатывайте рабочую базу ради демонстрации; используйте отдельную тестовую БД.
+Миграции хранятся в `migrations`. `goose up` применяет схему, `goose down` откатывает последнюю миграцию. Откат текущей миграции удаляет таблицы, поэтому проверка выполняется только на тестовой БД.
 
-Создание заказа, его позиций и первой записи истории выполняется в одной транзакции. При смене статуса `UPDATE ... WHERE id = $2 AND status = $3` атомарно проверяет прежний статус. При конфликте возвращается 409. Изменение статуса и запись истории фиксируются одним Commit. В случае ошибки выполняется Rollback. Чтение заказа и связанных строк происходит в одном SQL-запросе, поэтому ответ согласован даже при конкурентном обновлении.
+### Транзакции и конкурентность
 
-При SIGINT/SIGTERM сервер перестаёт принимать новые запросы и ожидает завершения активных до 15 секунд, затем закрывает соединения с PostgreSQL. Остановка контейнера: `docker compose stop api`.
+Создание заказа, его позиций и начального статуса происходит в одной транзакции. При смене статуса обновление заказа и добавление записи истории также выполняются атомарно.
 
+```mermaid
+sequenceDiagram
+    participant H as Handler
+    participant S as Service
+    participant R as SQL repository
+    participant DB as PostgreSQL
+    H->>S: Create(ctx, items)
+    S->>S: Validate and calculate total
+    S->>R: Create(ctx, order)
+    R->>DB: BEGIN
+    R->>DB: INSERT orders
+    R->>DB: INSERT order_items
+    R->>DB: INSERT order_status_history
+    alt success
+        R->>DB: COMMIT
+        R-->>S: Persisted order
+        S-->>H: Order
+    else SQL error
+        R->>DB: ROLLBACK
+        R-->>S: Error
+        S-->>H: Error
+    end
+```
 
-Логи записываются в JSON через `log/slog` и содержат `method`, `path`, `status`, `duration` и `request_id`. Recovery перехватывает паники, записывает их в лог и возвращает безопасный ответ с кодом 500, если отправка ответа ещё не началась. В противном случае ответ прерывается.
+Условие `WHERE id = $2 AND status = $3` в SQL UPDATE защищает от перезаписи статуса при конкурентных запросах. При конфликте возвращается 409. Все SQL параметры передаются отдельно от текста запроса. Заказ, позиции и история читаются одним SQL запросом, что обеспечивает согласованный снимок данных и исключает проблему N+1 запросов.
 
-## Проверка
+## Конфигурация
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `DB_DSN` | обязательная | Строка подключения к БД |
+| `HTTP_ADDR` | `:8080` | Адрес сервера |
+| `DB_MAX_OPEN_CONNS` | `20` | Открытые соединения, от 1 до 200 |
+| `DB_MAX_IDLE_CONNS` | `min(10, DB_MAX_OPEN_CONNS)` | Простаивающие соединения |
+| `DB_STARTUP_TIMEOUT` | `5s` | Таймаут подключения, максимум 60s |
+| `REQUEST_TIMEOUT` | `10s` | Дедлайн запроса, максимум 60s |
+| `SHUTDOWN_TIMEOUT` | `15s` | Таймаут остановки, максимум 120s |
+
+Допустимые значения проверяются при запуске. Таймауты положительны, `SHUTDOWN_TIMEOUT` не меньше `REQUEST_TIMEOUT`. Количество простаивающих соединений находится между 0 и лимитом открытых.
+
+Compose использует `.env` и формирует DSN из параметров PostgreSQL. Внешние порты задаются через `POSTGRES_PORT` и `HTTP_PORT`. При прямом запуске Go переменные передаются через окружение, `.env` автоматически не загружается. При изменении пароля согласуйте DSN и параметры базы, специальные символы в DSN должны быть URL кодированы. Пример конфигурации находится в `.env.example`.
+
+## Надёжность
+
+При запуске выполняется `PingContext`. Контекст HTTP запроса передаётся через service и repository в SQL. Дедлайн ограничивает время выполнения операций. При SIGINT или SIGTERM сервер прекращает принимать новые запросы, ожидает завершения активных в пределах `SHUTDOWN_TIMEOUT` и закрывает пул соединений. Для остановки контейнера используется `docker compose stop api`.
+
+Логи в JSON формируются через `log/slog` и содержат `method`, `path`, `status`, `duration`, `request_id`. Recovery перехватывает паники и возвращает безопасный HTTP 500, если отправка ответа ещё не началась. Иначе ответ прерывается.
+
+## Тестирование
 
 ```bash
-go test ./...
-go test ./internal/service/... -cover
-go test -race ./...
-go vet ./...
+go mod verify
 go build ./...
-```
-
-Тесты сервисного слоя используют `testing` и `testify`. Проверяются создание заказа, валидация, расчёт стоимости, получение заказов, переходы статусов и история. Дополнительно проверяются репозиторий, конкурентное создание и изменение заказов и HTTP-обработчики. Для проверки гонок данных можно запустить `go test -race ./...`.
-
-Интеграционные тесты требуют PostgreSQL и явно заданную `TEST_DB_DSN`. Они создают временную схему, выполняют up/down/up, проверяют сохранение, rollback, конкурентную смену статусов, отмену контекста и HTTP-сценарии. Они пропускаются, если `TEST_DB_DSN` отсутствует; при `REQUIRE_DB_TESTS=1` это считается ошибкой. CI и `verify.cmd` требуют реальную БД. CI также проверяет, что покрытие слоя service не ниже 80%. Для локального запуска с Docker PostgreSQL:
-
-```bash
-# Bash / Git Bash
-export TEST_DB_DSN='postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable'
-go test -v ./internal/repository/postgres
+go test -count=1 -v ./...
+go test ./internal/service/... -cover
+go vet ./...
 go test -race ./...
 ```
 
-Windows CMD: `set "TEST_DB_DSN=postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable"`. В Windows для `-race` может потребоваться CGO_ENABLED=1 и установленный совместимый компилятор C. CI выполняет race detector в Linux с PostgreSQL.
+| Тип | Сценарии |
+|---|---|
+| Unit | Валидация, расчёт стоимости, переходы статусов, история, ошибки, конфигурация |
+| API | Маршруты, HTTP коды, JSON, Swagger, middleware, дедлайны |
+| Integration | PostgreSQL, миграции, ограничения схемы, транзакции, rollback, конкурентность, отмена заблокированного запроса, ошибки БД, HTTP API с реальной БД |
+| Lifecycle | Корректная остановка при активном запросе |
 
-Инструкция по обновлению Swagger находится в [docs/README.md](docs/README.md).
+Интеграционные тесты требуют PostgreSQL и используют временные SQL схемы. Для запуска на локальной тестовой БД в Bash:
 
-## GitHub Actions
+```bash
+export TEST_DB_DSN='postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable'
+export REQUIRE_DB_TESTS=1
+go test -count=1 -v ./internal/repository/postgres
+```
 
-Workflow находится в корне учебного репозитория (`../.github/workflows/ci.yml`) и запускается в каталоге `go-orders-current-control`. Он применяет миграции up/down/up на тестовой БД и запускает обязательные проверки без кеширования результатов тестов. CI также проверяет сборку Docker Compose, доступность API и сохранение заказа после перезапуска API.
+В Windows CMD:
 
-## Результаты локальной проверки
+```cmd
+set "TEST_DB_DSN=postgres://orders:orders_dev@localhost:5432/orders?sslmode=disable"
+set "REQUIRE_DB_TESTS=1"
+verify.cmd
+```
 
-На Windows с Go 1.27.2 успешно выполнены `go mod tidy`, `go mod verify`, `go build ./...`, `go test -v ./...` и `go vet ./...`. Покрытие сервисного слоя — 100%. Интеграционные тесты PostgreSQL при этом были пропущены из-за отсутствия `TEST_DB_DSN`; их результаты и запуск контейнеров необходимо подтвердить отдельно.
+Без `TEST_DB_DSN` интеграционные тесты пропускаются. При `REQUIRE_DB_TESTS=1` отсутствие DSN считается ошибкой. `verify.cmd race` дополнительно запускает race detector. Для него в Windows может потребоваться компилятор C.
+
+Дополнительный аудит зависимостей: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
+
+### GitHub Actions
+
+Workflow в `../.github/workflows/ci.yml` выполняет сборку, `go vet`, тесты с PostgreSQL, race detector, проверку покрытия service не ниже 80%, миграции up/down/up и запуск Docker Compose. Проверяются доступность API, остановка сервера и сохранение заказа после перезапуска.
+
+### Результаты
+
+Для базовой итоговой версии `a42d92d` локально на Windows с Go 1.27.2 успешно выполнены компиляция, проверка модулей, unit и API тесты, `go vet`. Покрытие service составило **100%**. Локальные интеграционные тесты были пропущены из-за отсутствия `TEST_DB_DSN`.
+
+Первый запуск GitHub Actions для этого коммита завершился со статусом Success за 4 минуты 50 секунд. Новые проверки конфигурации и PostgreSQL требуют повторного запуска CI. Актуальный статус доступен по ссылке в начале документа.
 
 ## Ограничения
 
-Сервис предназначен для локального учебного запуска. `/health` проверяет работоспособность HTTP-процесса (liveness), а не готовность БД после запуска. Для публичного развёртывания нужны аутентификация, TLS, отдельные учётные записи и секреты, аудит зависимостей (включая инструмент миграций) и ограничение объёма списка заказов. JWT и gRPC не реализованы. Docker Compose — выбранное расширение со звёздочкой. Драйвер обновлён до pgx 5.13.0, инструмент миграций — до goose 3.30.2; контрольные суммы сформированы командой `go mod tidy` и проверены через `go mod verify`.
+Сервис предназначен для учебного запуска. `/health` проверяет доступность HTTP процесса, а не готовность БД. JWT и gRPC не реализованы. Docker Compose реализован как дополнительное задание. Для публичного развёртывания нужны аутентификация, TLS, управление секретами, аудит зависимостей и ограничение объёма списка заказов.
 
-Сценарий демонстрации: [DEMO.md](DEMO.md).
-
-Для Windows при запущенном PostgreSQL можно использовать `verify.cmd` после задания `TEST_DB_DSN`. `verify.cmd race` дополнительно запускает race detector (нужен C-компилятор).
+[Сценарий демонстрации](DEMO.md) · [Обновление Swagger](docs/README.md)
